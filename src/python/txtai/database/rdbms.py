@@ -95,12 +95,20 @@ class RDBMS(Database):
             # Stream new results
             self.cursor.execute(Statement.STREAM_SECTIONS % name)
             for uid, text, data, obj, tags in self.rows():
-                if not text and self.encoder and obj:
-                    yield (uid, self.encoder.decode(obj), tags)
-                else:
-                    # Read JSON data, if provided
-                    data = json.loads(data) if data and isinstance(data, str) else data
+                # Read JSON data, if provided
+                data = json.loads(data) if data and isinstance(data, str) else data
 
+                if not text and self.encoder and obj:
+                    obj = self.encoder.decode(obj)
+
+                    # Keep JSON data for subindexes and graphs. Remove text, it belongs to another section with the same id.
+                    if isinstance(data, dict):
+                        data.pop(self.text, None)
+                        data[self.object] = obj
+
+                    # Stream data if available, otherwise use object
+                    yield (uid, data if data else obj, tags)
+                else:
                     # Use section text when the text column is unchanged or the JSON data doesn't store it
                     if isinstance(data, dict) and (self.text not in data or (keep and text and isinstance(data[self.text], str))):
                         data[self.text] = text

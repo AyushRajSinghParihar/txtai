@@ -10,6 +10,8 @@ import unittest
 
 from unittest.mock import patch
 
+import numpy as np
+
 from txtai.embeddings import Embeddings, IndexNotFoundError
 from txtai.database import Embedded, RDBMS, SQLError
 
@@ -788,6 +790,43 @@ class Common:
             result = self.embeddings.search("feel good story", 1)[0]
 
             self.assertEqual(result["text"], self.data[4])
+
+        def testReindexData(self):
+            """
+            Test reindex keeps the JSON data of documents with an object and no text
+            """
+
+            # Index objects with a stand-in for an image model and add a keyword subindex on another column
+            config = {
+                "method": "external",
+                "transform": lambda inputs: np.array([[1, 0] if isinstance(x, str) else [0, 1] for x in inputs], dtype=np.float32),
+                "indexes": {"captions": {"keyword": True, "columns": {"text": "caption"}}},
+            }
+            embeddings = Embeddings({**config, "content": self.backend, "objects": True})
+
+            # Last document has an object section followed by a text section with the same id
+            documents = [{"id": uid, "object": bytes([uid]), "caption": text} for uid, text in enumerate(self.data)]
+            embeddings.index(documents + [{"id": 5, "text": "text section", "caption": self.data[5]}])
+
+            # Delete a record to test ids still match
+            embeddings.delete([0])
+
+            # Reindex
+            embeddings.reindex(config)
+
+            # Test all captions are indexed
+            self.assertEqual(embeddings.indexes["captions"].count(), len(self.data))
+
+            # Search for best match
+            result = embeddings.search("select id, caption from txtai where similar('lottery ticket', 'captions')", 1)[0]
+            self.assertEqual(result, {"id": "4", "caption": self.data[4]})
+
+            # Test object sections are still indexed with the object, only the text section matches a text query
+            results = embeddings.search("select indexid from txtai where similar('text')", len(documents))
+            self.assertEqual([result["indexid"] for result in results], [len(self.data) - 1])
+
+            # Release the database before the next index is created
+            embeddings.close()
 
         def testReindexDelete(self):
             """
